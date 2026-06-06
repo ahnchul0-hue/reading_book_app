@@ -1,0 +1,25 @@
+# --- 공통 ---
+.DS_Store
+*.log
+.env
+.env.local
+*.local
+
+# --- 시크릿 (1Password로만 주입, 절대 커밋 금지) ---
+secrets/*.env
+!secrets/*.env.tpl
+
+# --- Rust ---
+/server/target
+**/*.rs.bk
+/data/*.db
+/data/*.db-*
+/data/uploads/
+
+# --- Node / Expo ---
+node_modules/
+/app/.expo/
+/app/dist/
+/app/web-build/
+*.tsbuildinfo
+.expo-shared/
