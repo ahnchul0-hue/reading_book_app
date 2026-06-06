@@ -1,0 +1,67 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+# 동일 ref의 이전 실행은 취소(중복 빌드 절감).
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    name: Backend (Rust)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Rust 툴체인 설치
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: 캐시
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: server
+
+      # 시크릿 불필요: 테스트는 in-memory SQLite + 더미 키 사용.
+      - name: fmt 검사
+        run: cargo fmt --manifest-path server/Cargo.toml -- --check
+
+      - name: clippy
+        run: cargo clippy --manifest-path server/Cargo.toml --all-targets -- -D warnings
+
+      - name: 테스트
+        run: cargo test --manifest-path server/Cargo.toml
+
+  frontend:
+    name: Frontend (Expo)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Node 설치
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+
+      - name: 의존성 설치
+        run: npm ci
+
+      - name: lint
+        run: npm run lint
+
+      - name: typecheck
+        run: npx tsc --noEmit
+
+      # --coverage 로 coverageThreshold(라인 90%) 게이트가 CI에서 강제됨.
+      - name: 테스트 + 커버리지
+        run: npm test -- --coverage --ci

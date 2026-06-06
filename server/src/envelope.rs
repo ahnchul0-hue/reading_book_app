@@ -363,9 +363,12 @@ mod tests {
         dispatch(&state, req("bt", tok.clone(), json!({ "id": "bk" })))
             .await
             .unwrap();
-        dispatch(&state, req("br", tok.clone(), json!({ "id": "bk", "rate": 1.0 })))
-            .await
-            .unwrap();
+        dispatch(
+            &state,
+            req("br", tok.clone(), json!({ "id": "bk", "rate": 1.0 })),
+        )
+        .await
+        .unwrap();
         dispatch(&state, req("bd", tok.clone(), json!({ "id": "bk" })))
             .await
             .unwrap();
@@ -467,11 +470,7 @@ mod tests {
 
     fn seal_meta(state: &AppState, op: &str, token: &str, title: &str) -> String {
         let env = json!({ "op": op, "token": token, "data": { "title": title } });
-        seal(
-            &state.envelope_key,
-            &rmp_serde::to_vec_named(&env).unwrap(),
-        )
-        .unwrap()
+        seal(&state.envelope_key, &rmp_serde::to_vec_named(&env).unwrap()).unwrap()
     }
 
     #[tokio::test]
@@ -489,11 +488,8 @@ mod tests {
         ));
         let meta = seal_meta(&state, "bc", &token, "업로드 책");
 
-        let mut mp = make_multipart(&[
-            ("b", None, meta.as_bytes()),
-            ("f", Some("book.pdf"), pdf),
-        ])
-        .await;
+        let mut mp =
+            make_multipart(&[("b", None, meta.as_bytes()), ("f", Some("book.pdf"), pdf)]).await;
         let out = upload_inner(&state, &mut mp).await.unwrap();
         assert_eq!(out["title"], "업로드 책");
         assert!(out["pageCount"].as_i64().unwrap() >= 1);
@@ -520,7 +516,8 @@ mod tests {
         let state = crate::testutil::test_state().await;
         let meta = seal_meta(&state, "l", "tok", "t"); // bc 아님
         let pdf: &[u8] = b"%PDF-irrelevant";
-        let mut mp = make_multipart(&[("b", None, meta.as_bytes()), ("f", Some("x.pdf"), pdf)]).await;
+        let mut mp =
+            make_multipart(&[("b", None, meta.as_bytes()), ("f", Some("x.pdf"), pdf)]).await;
         assert!(matches!(
             upload_inner(&state, &mut mp).await,
             Err(AppError::BadRequest(_))

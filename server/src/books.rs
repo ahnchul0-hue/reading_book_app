@@ -360,7 +360,9 @@ mod tests {
         assert_eq!(books[0]["id"], "book1");
         assert_eq!(books[0]["ocr"], true);
 
-        let g = op_get(&state, &uid, json!({ "id": "book1" })).await.unwrap();
+        let g = op_get(&state, &uid, json!({ "id": "book1" }))
+            .await
+            .unwrap();
         assert_eq!(g["title"], "제목");
         assert_eq!(g["pageCount"], 3);
     }
@@ -381,7 +383,9 @@ mod tests {
             .await
             .unwrap();
         }
-        let out = op_text(&state, &uid, json!({ "id": "book1" })).await.unwrap();
+        let out = op_text(&state, &uid, json!({ "id": "book1" }))
+            .await
+            .unwrap();
         assert_eq!(out["lines"].as_array().unwrap().len(), 2);
         assert_eq!(out["lines"][0]["isNoise"], false);
         assert_eq!(out["prefs"], Value::Null); // 저장 전이라 null
@@ -404,12 +408,22 @@ mod tests {
         let (state, uid) = setup().await;
         // 비문자열 배열
         assert!(matches!(
-            op_range(&state, &uid, json!({ "id": "book1", "excludedLineIds": [1, 2, 3] })).await,
+            op_range(
+                &state,
+                &uid,
+                json!({ "id": "book1", "excludedLineIds": [1, 2, 3] })
+            )
+            .await,
             Err(AppError::BadRequest(_))
         ));
         // 배열이 아님
         assert!(matches!(
-            op_range(&state, &uid, json!({ "id": "book1", "excludedLineIds": "nope" })).await,
+            op_range(
+                &state,
+                &uid,
+                json!({ "id": "book1", "excludedLineIds": "nope" })
+            )
+            .await,
             Err(AppError::BadRequest(_))
         ));
     }
@@ -494,7 +508,10 @@ mod tests {
         let extracted = pdf::ExtractResult {
             page_count: 2,
             has_text_layer: true,
-            lines: vec![extracted_line(1, 0, "본문 한 줄"), extracted_line(1, 1, "또 한 줄")],
+            lines: vec![
+                extracted_line(1, 0, "본문 한 줄"),
+                extracted_line(1, 1, "또 한 줄"),
+            ],
         };
         let out = persist_book(&state, &uid, "새 책", "new.pdf", &extracted, b"%PDF fake")
             .await

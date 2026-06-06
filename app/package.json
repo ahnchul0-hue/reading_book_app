@@ -28,6 +28,7 @@
   "devDependencies": {
     "@react-native/jest-preset": "^0.85.3",
     "@types/jest": "^29.5.14",
+    "@types/node": "^25.9.2",
     "@types/react": "~19.2.2",
     "babel-preset-expo": "~56.0.0",
     "eslint": "^9.39.4",

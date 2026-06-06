@@ -46,6 +46,15 @@ fe-start:
 fe-start-tunnel:
     op run --env-file={{envfile}} -- sh -c 'cd app && npx expo start --tunnel'
 
+# iPhone(Expo Go) 실행 — Mac LAN IP 자동 주입(폰과 같은 Wi-Fi 필요).
+fe-phone:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    ip=$(ipconfig getifaddr en0 || ipconfig getifaddr en1)
+    echo "📡 백엔드 LAN 주소: http://$ip:8100  (앱이 이 주소로 접속)"
+    EXPO_PUBLIC_API_BASE_URL="http://$ip:8100" \
+      op run --env-file={{envfile}} -- sh -c 'cd app && npx expo start'
+
 fe-lint:
     cd app && npm run lint
 
