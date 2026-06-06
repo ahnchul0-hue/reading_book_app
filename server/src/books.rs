@@ -222,6 +222,18 @@ pub async fn create_book(
         return Err(AppError::NoTextLayer);
     }
 
+    persist_book(state, user_id, title, filename, &extracted, &bytes).await
+}
+
+/// 추출 결과를 DB(트랜잭션)와 파일로 저장한다. PDF 파싱과 분리해 단위 테스트 가능.
+async fn persist_book(
+    state: &AppState,
+    user_id: &str,
+    title: &str,
+    filename: &str,
+    extracted: &pdf::ExtractResult,
+    bytes: &[u8],
+) -> AppResult<Value> {
     let book_id = Uuid::new_v4().to_string();
     std::fs::create_dir_all(&state.upload_dir)
         .map_err(|e| AppError::Internal(format!("mkdir: {e}")))?;
@@ -263,7 +275,7 @@ pub async fn create_book(
     }
     tx.commit().await?;
 
-    if let Err(e) = std::fs::write(&pdf_path, &bytes) {
+    if let Err(e) = std::fs::write(&pdf_path, bytes) {
         // 파일 저장 실패 → 방금 만든 책 행 정리(book_lines 는 CASCADE)
         let _ = sqlx::query("DELETE FROM books WHERE id = ?")
             .bind(&book_id)
@@ -284,4 +296,223 @@ pub async fn create_book(
         "createdAt": created_at.map(|c| c.0),
         "ocr": true
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testutil::{seed_book, seed_user, test_state};
+
+    async fn setup() -> (AppState, String) {
+        let state = test_state().await;
+        seed_user(&state, "owner", "pw").await;
+        seed_book(&state, "book1", "owner", "제목").await;
+        (state, "owner".to_string())
+    }
+
+    fn extracted_line(page: i64, idx: i64, text: &str) -> pdf::ExtractedLine {
+        pdf::ExtractedLine {
+            page,
+            line_idx: idx,
+            text: text.to_string(),
+            x: 0.0,
+            y: 0.0,
+            w: 0.0,
+            h: 0.0,
+            is_noise: false,
+        }
+    }
+
+    #[test]
+    fn book_id_from_validation() {
+        assert_eq!(book_id_from(&json!({ "id": "x" })).unwrap(), "x");
+        assert!(matches!(
+            book_id_from(&json!({})),
+            Err(AppError::BadRequest(_))
+        ));
+        assert!(matches!(
+            book_id_from(&json!({ "id": "" })),
+            Err(AppError::BadRequest(_))
+        ));
+    }
+
+    #[tokio::test]
+    async fn ensure_owner_paths() {
+        let (state, uid) = setup().await;
+        ensure_owner(&state, &uid, "book1").await.unwrap();
+        seed_user(&state, "intruder", "pw").await;
+        assert!(matches!(
+            ensure_owner(&state, "intruder", "book1").await,
+            Err(AppError::Unauthorized)
+        ));
+        assert!(matches!(
+            ensure_owner(&state, &uid, "ghost").await,
+            Err(AppError::NotFound)
+        ));
+    }
+
+    #[tokio::test]
+    async fn list_and_get_return_seeded() {
+        let (state, uid) = setup().await;
+        let list = op_list(&state, &uid).await.unwrap();
+        let books = list["books"].as_array().unwrap();
+        assert_eq!(books.len(), 1);
+        assert_eq!(books[0]["id"], "book1");
+        assert_eq!(books[0]["ocr"], true);
+
+        let g = op_get(&state, &uid, json!({ "id": "book1" })).await.unwrap();
+        assert_eq!(g["title"], "제목");
+        assert_eq!(g["pageCount"], 3);
+    }
+
+    #[tokio::test]
+    async fn text_returns_lines_and_null_prefs() {
+        let (state, uid) = setup().await;
+        for (i, t) in ["첫 줄", "둘째 줄"].iter().enumerate() {
+            sqlx::query(
+                "INSERT INTO book_lines (id, book_id, page, line_idx, text) VALUES (?, ?, ?, ?, ?)",
+            )
+            .bind(format!("l{i}"))
+            .bind("book1")
+            .bind(1i64)
+            .bind(i as i64)
+            .bind(*t)
+            .execute(&state.pool)
+            .await
+            .unwrap();
+        }
+        let out = op_text(&state, &uid, json!({ "id": "book1" })).await.unwrap();
+        assert_eq!(out["lines"].as_array().unwrap().len(), 2);
+        assert_eq!(out["lines"][0]["isNoise"], false);
+        assert_eq!(out["prefs"], Value::Null); // 저장 전이라 null
+    }
+
+    #[tokio::test]
+    async fn range_rejects_inverted() {
+        let (state, uid) = setup().await;
+        let err = op_range(
+            &state,
+            &uid,
+            json!({ "id": "book1", "startPage": 5, "startLine": 0, "endPage": 2, "endLine": 0 }),
+        )
+        .await;
+        assert!(matches!(err, Err(AppError::BadRequest(_))));
+    }
+
+    #[tokio::test]
+    async fn range_rejects_bad_excluded() {
+        let (state, uid) = setup().await;
+        // 비문자열 배열
+        assert!(matches!(
+            op_range(&state, &uid, json!({ "id": "book1", "excludedLineIds": [1, 2, 3] })).await,
+            Err(AppError::BadRequest(_))
+        ));
+        // 배열이 아님
+        assert!(matches!(
+            op_range(&state, &uid, json!({ "id": "book1", "excludedLineIds": "nope" })).await,
+            Err(AppError::BadRequest(_))
+        ));
+    }
+
+    #[tokio::test]
+    async fn range_clamps_rate_and_upserts() {
+        let (state, uid) = setup().await;
+        // rate 3.0 → 2.0 클램프 + excluded 저장
+        op_range(
+            &state,
+            &uid,
+            json!({ "id": "book1", "rate": 3.0, "excludedLineIds": ["a", "b"] }),
+        )
+        .await
+        .unwrap();
+        let prefs = load_prefs(&state, "book1").await.unwrap();
+        assert_eq!(prefs["rate"], 2.0);
+        assert_eq!(prefs["excludedLineIds"], json!(["a", "b"]));
+
+        // 재호출 → upsert (rate 0.1 → 0.5)
+        op_range(&state, &uid, json!({ "id": "book1", "rate": 0.1 }))
+            .await
+            .unwrap();
+        let prefs2 = load_prefs(&state, "book1").await.unwrap();
+        assert_eq!(prefs2["rate"], 0.5);
+
+        let cnt: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM reading_prefs WHERE book_id = ?")
+            .bind("book1")
+            .fetch_one(&state.pool)
+            .await
+            .unwrap();
+        assert_eq!(cnt.0, 1); // upsert 로 단일 행 유지
+    }
+
+    #[tokio::test]
+    async fn range_accepts_valid_and_null_excluded() {
+        let (state, uid) = setup().await;
+        op_range(
+            &state,
+            &uid,
+            json!({ "id": "book1", "startPage": 1, "startLine": 0, "endPage": 3, "endLine": 5, "excludedLineIds": null }),
+        )
+        .await
+        .unwrap();
+        let prefs = load_prefs(&state, "book1").await.unwrap();
+        assert_eq!(prefs["excludedLineIds"], json!([]));
+        assert_eq!(prefs["startPage"], 1);
+    }
+
+    #[tokio::test]
+    async fn delete_removes_and_guards_owner() {
+        let (state, uid) = setup().await;
+        seed_user(&state, "other", "pw").await;
+        // 타인은 삭제 불가
+        assert!(matches!(
+            op_delete(&state, "other", json!({ "id": "book1" })).await,
+            Err(AppError::Unauthorized)
+        ));
+        // 소유자 삭제 성공
+        let out = op_delete(&state, &uid, json!({ "id": "book1" }))
+            .await
+            .unwrap();
+        assert_eq!(out["deleted"], true);
+        // 삭제 후 조회 → NotFound
+        assert!(matches!(
+            op_get(&state, &uid, json!({ "id": "book1" })).await,
+            Err(AppError::NotFound)
+        ));
+    }
+
+    #[tokio::test]
+    async fn create_book_rejects_no_text_layer() {
+        let (state, uid) = setup().await;
+        // PDF 가 아닌 바이트 → 텍스트 레이어 없음 → 거부
+        let err = create_book(&state, &uid, "x", "x.pdf", b"not a pdf".to_vec()).await;
+        assert!(matches!(err, Err(AppError::NoTextLayer)));
+    }
+
+    #[tokio::test]
+    async fn persist_book_inserts_rows_and_file() {
+        let (state, uid) = setup().await;
+        let extracted = pdf::ExtractResult {
+            page_count: 2,
+            has_text_layer: true,
+            lines: vec![extracted_line(1, 0, "본문 한 줄"), extracted_line(1, 1, "또 한 줄")],
+        };
+        let out = persist_book(&state, &uid, "새 책", "new.pdf", &extracted, b"%PDF fake")
+            .await
+            .unwrap();
+        assert_eq!(out["title"], "새 책");
+        assert_eq!(out["pageCount"], 2);
+        let id = out["id"].as_str().unwrap().to_string();
+
+        let cnt: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM book_lines WHERE book_id = ?")
+            .bind(&id)
+            .fetch_one(&state.pool)
+            .await
+            .unwrap();
+        assert_eq!(cnt.0, 2);
+
+        let path = state.upload_dir.join(format!("{id}.pdf"));
+        assert!(path.exists());
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_dir(&state.upload_dir);
+    }
 }

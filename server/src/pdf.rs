@@ -194,4 +194,33 @@ mod tests {
             is_noise: false,
         }
     }
+
+    #[test]
+    fn extract_rejects_non_pdf() {
+        // PDF 가 아닌 바이트 → 텍스트 레이어 없음
+        let r = extract(b"this is plainly not a pdf file at all");
+        assert!(!r.has_text_layer);
+        assert!(r.lines.is_empty());
+        assert!(r.page_count >= 1);
+    }
+
+    #[test]
+    fn extract_reads_text_layer_pdf() {
+        // 실제 텍스트 레이어가 있는 PDF 픽스처 → 추출 성공 + 줄 분해
+        let bytes = include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/sample_text.pdf"
+        ));
+        let r = extract(bytes);
+        assert!(r.has_text_layer, "텍스트 레이어를 인식해야 함");
+        assert!(!r.lines.is_empty(), "줄이 분해되어야 함");
+        // 본문 일부 단어가 추출 결과에 포함되는지
+        let joined = r
+            .lines
+            .iter()
+            .map(|l| l.text.as_str())
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert!(joined.contains("Hello") || joined.to_lowercase().contains("hello"));
+    }
 }

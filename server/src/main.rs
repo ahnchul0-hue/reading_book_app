@@ -9,6 +9,8 @@ mod envelope;
 mod error;
 mod pdf;
 mod state;
+#[cfg(test)]
+mod testutil;
 
 use std::path::PathBuf;
 use std::str::FromStr;

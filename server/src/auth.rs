@@ -146,11 +146,106 @@ pub async fn seed_mock_user(state: &AppState) -> AppResult<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testutil::test_state;
 
     #[test]
     fn password_hash_verify() {
         let h = hash_password("ahnchul1").unwrap();
         assert!(verify_password("ahnchul1", &h));
         assert!(!verify_password("wrong", &h));
+        // 잘못된 형식의 해시는 false
+        assert!(!verify_password("ahnchul1", "not-a-phc-hash"));
+    }
+
+    #[tokio::test]
+    async fn signup_then_login() {
+        let state = test_state().await;
+        let out = op_signup(&state, json!({ "id": "alice", "password": "pw123456" }))
+            .await
+            .unwrap();
+        assert_eq!(out["id"], "alice");
+        let token = out["token"].as_str().unwrap().to_string();
+        assert!(token.len() > 10);
+
+        let login = op_login(&state, json!({ "id": "alice", "password": "pw123456" }))
+            .await
+            .unwrap();
+        assert_eq!(login["id"], "alice");
+
+        // 발급 토큰으로 user_id 복원 가능
+        let uid = require_user(&state, &Some(token)).unwrap();
+        assert_eq!(uid, "alice");
+    }
+
+    #[tokio::test]
+    async fn signup_duplicate_conflicts() {
+        let state = test_state().await;
+        op_signup(&state, json!({ "id": "bob", "password": "pw123456" }))
+            .await
+            .unwrap();
+        let err = op_signup(&state, json!({ "id": "bob", "password": "other999" })).await;
+        assert!(matches!(err, Err(AppError::Conflict(_))));
+    }
+
+    #[tokio::test]
+    async fn signup_missing_fields_bad_request() {
+        let state = test_state().await;
+        assert!(matches!(
+            op_signup(&state, json!({ "password": "x" })).await,
+            Err(AppError::BadRequest(_))
+        ));
+        assert!(matches!(
+            op_signup(&state, json!({ "id": "  ", "password": "x" })).await,
+            Err(AppError::BadRequest(_))
+        ));
+        assert!(matches!(
+            op_signup(&state, json!({ "id": "u", "password": "" })).await,
+            Err(AppError::BadRequest(_))
+        ));
+    }
+
+    #[tokio::test]
+    async fn login_unknown_user_unauthorized() {
+        let state = test_state().await;
+        assert!(matches!(
+            op_login(&state, json!({ "id": "ghost", "password": "x" })).await,
+            Err(AppError::Unauthorized)
+        ));
+    }
+
+    #[tokio::test]
+    async fn login_wrong_password_unauthorized() {
+        let state = test_state().await;
+        op_signup(&state, json!({ "id": "carol", "password": "right12345" }))
+            .await
+            .unwrap();
+        assert!(matches!(
+            op_login(&state, json!({ "id": "carol", "password": "wrong12345" })).await,
+            Err(AppError::Unauthorized)
+        ));
+    }
+
+    #[tokio::test]
+    async fn require_user_rejects_missing_and_tampered() {
+        let state = test_state().await;
+        assert!(matches!(
+            require_user(&state, &None),
+            Err(AppError::Unauthorized)
+        ));
+        assert!(matches!(
+            require_user(&state, &Some("not.a.jwt".into())),
+            Err(AppError::Unauthorized)
+        ));
+    }
+
+    #[tokio::test]
+    async fn seed_mock_user_idempotent() {
+        let state = test_state().await;
+        seed_mock_user(&state).await.unwrap();
+        seed_mock_user(&state).await.unwrap(); // 두 번째도 안전(중복 생성 X)
+        let login = op_login(&state, json!({ "id": "ahnchul0", "password": "ahnchul1" }))
+            .await
+            .unwrap();
+        assert_eq!(login["id"], "ahnchul0");
     }
 }

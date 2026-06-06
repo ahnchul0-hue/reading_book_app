@@ -26,6 +26,14 @@ be-lint:
 be-test:
     op run --env-file={{envfile}} -- cargo test --manifest-path server/Cargo.toml
 
+# 단위/통합 테스트는 in-memory DB·더미 키 사용 → 시크릿(op) 불필요.
+be-test-unit:
+    cargo test --manifest-path server/Cargo.toml
+
+# 커버리지(Homebrew llvm-tools 경로 주입; rustup 없는 환경 대응).
+be-cov:
+    LLVM_COV=/opt/homebrew/opt/llvm/bin/llvm-cov LLVM_PROFDATA=/opt/homebrew/opt/llvm/bin/llvm-profdata cargo llvm-cov --manifest-path server/Cargo.toml --summary-only
+
 # ---------- 프론트엔드 (Expo) ----------
 fe-install:
     cd app && npm install
@@ -47,7 +55,13 @@ fe-format:
 fe-typecheck:
     cd app && npx tsc --noEmit
 
+# 프론트엔드 테스트 + 커버리지(jest-expo).
+fe-test:
+    cd app && npm test -- --coverage
+
 # ---------- 통합 ----------
 fmt: be-fmt fe-format
 lint: be-fmt-check be-lint fe-lint fe-typecheck
 build: be-build fe-typecheck
+# 전체 테스트(프론트 jest + 백엔드 cargo). 시크릿 불필요.
+test: fe-test be-test-unit
