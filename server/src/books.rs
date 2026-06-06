@@ -136,12 +136,32 @@ pub async fn op_range(state: &AppState, user_id: &str, data: Value) -> AppResult
     let sl = data.get("startLine").and_then(|v| v.as_i64());
     let ep = data.get("endPage").and_then(|v| v.as_i64());
     let el = data.get("endLine").and_then(|v| v.as_i64());
-    let excluded = data
-        .get("excludedLineIds")
-        .map(|v| v.to_string())
-        .unwrap_or_else(|| "[]".to_string());
+
+    // 범위 교차(시작이 끝보다 뒤) 방지
+    if let (Some(spv), Some(slv), Some(epv), Some(elv)) = (sp, sl, ep, el) {
+        if (spv, slv) > (epv, elv) {
+            return Err(AppError::BadRequest("읽기 범위 시작이 끝보다 뒤".into()));
+        }
+    }
+
+    // excludedLineIds 는 문자열 배열만 허용(임의 JSON 저장 방지)
+    let excluded = match data.get("excludedLineIds") {
+        Some(Value::Array(arr)) if arr.iter().all(|v| v.is_string()) => {
+            if arr.len() > 100_000 {
+                return Err(AppError::BadRequest("excludedLineIds 과다".into()));
+            }
+            serde_json::to_string(arr).unwrap_or_else(|_| "[]".to_string())
+        }
+        None | Some(Value::Null) => "[]".to_string(),
+        _ => return Err(AppError::BadRequest("excludedLineIds 형식 오류".into())),
+    };
+
     let voice = data.get("voice").and_then(|v| v.as_str());
-    let rate = data.get("rate").and_then(|v| v.as_f64());
+    // rate 0.5~2.0 클램프
+    let rate = data
+        .get("rate")
+        .and_then(|v| v.as_f64())
+        .map(|r| r.clamp(0.5, 2.0));
 
     sqlx::query(
         "INSERT INTO reading_prefs \
@@ -206,8 +226,9 @@ pub async fn create_book(
     std::fs::create_dir_all(&state.upload_dir)
         .map_err(|e| AppError::Internal(format!("mkdir: {e}")))?;
     let pdf_path = state.upload_dir.join(format!("{book_id}.pdf"));
-    std::fs::write(&pdf_path, &bytes).map_err(|e| AppError::Internal(format!("write: {e}")))?;
+    let path_str = pdf_path.to_string_lossy().to_string();
 
+    // 1) DB 트랜잭션 먼저 커밋(정합성). 2) 그 다음 파일 저장. 실패 시 행 롤백.
     let mut tx = state.pool.begin().await?;
     sqlx::query(
         "INSERT INTO books (id, user_id, title, filename, pdf_path, page_count) \
@@ -217,7 +238,7 @@ pub async fn create_book(
     .bind(user_id)
     .bind(title)
     .bind(filename)
-    .bind(pdf_path.to_string_lossy().to_string())
+    .bind(&path_str)
     .bind(extracted.page_count)
     .execute(&mut *tx)
     .await?;
@@ -242,7 +263,25 @@ pub async fn create_book(
     }
     tx.commit().await?;
 
+    if let Err(e) = std::fs::write(&pdf_path, &bytes) {
+        // 파일 저장 실패 → 방금 만든 책 행 정리(book_lines 는 CASCADE)
+        let _ = sqlx::query("DELETE FROM books WHERE id = ?")
+            .bind(&book_id)
+            .execute(&state.pool)
+            .await;
+        return Err(AppError::Internal(format!("write: {e}")));
+    }
+
+    let created_at: Option<(String,)> = sqlx::query_as("SELECT created_at FROM books WHERE id = ?")
+        .bind(&book_id)
+        .fetch_optional(&state.pool)
+        .await?;
+
     Ok(json!({
-        "id": book_id, "title": title, "pageCount": extracted.page_count, "ocr": true
+        "id": book_id,
+        "title": title,
+        "pageCount": extracted.page_count,
+        "createdAt": created_at.map(|c| c.0),
+        "ocr": true
     }))
 }

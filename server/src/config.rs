@@ -14,6 +14,12 @@ impl Config {
     pub fn from_env() -> Result<Self> {
         let jwt_secret =
             std::env::var("JWT_SECRET").context("JWT_SECRET 미설정 (op run 으로 주입 필요)")?;
+        if jwt_secret.len() < 32 {
+            return Err(anyhow!(
+                "JWT_SECRET 은 최소 32자 이상이어야 함 (현재 {}자)",
+                jwt_secret.len()
+            ));
+        }
         let database_url = std::env::var("DATABASE_URL")
             .unwrap_or_else(|_| "sqlite://./data/app.db?mode=rwc".to_string());
         let key_hex = std::env::var("API_ENVELOPE_KEY")

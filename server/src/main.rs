@@ -11,13 +11,14 @@ mod pdf;
 mod state;
 
 use std::path::PathBuf;
+use std::str::FromStr;
 
 use axum::{
     extract::DefaultBodyLimit,
     routing::{get, post},
     Router,
 };
-use sqlx::sqlite::SqlitePoolOptions;
+use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 use tokio::net::TcpListener;
 use tower_http::cors::CorsLayer;
 use tower_http::trace::TraceLayer;
@@ -40,9 +41,13 @@ async fn main() -> anyhow::Result<()> {
     let upload_dir = PathBuf::from("data/uploads");
     std::fs::create_dir_all(&upload_dir)?;
 
+    // foreign_keys 를 켜야 ON DELETE CASCADE 가 동작한다(SQLite 기본 OFF).
+    let connect_opts = SqliteConnectOptions::from_str(&cfg.database_url)?
+        .create_if_missing(true)
+        .foreign_keys(true);
     let pool = SqlitePoolOptions::new()
         .max_connections(5)
-        .connect(&cfg.database_url)
+        .connect_with(connect_opts)
         .await?;
     sqlx::migrate!("./migrations").run(&pool).await?;
 
@@ -53,10 +58,19 @@ async fn main() -> anyhow::Result<()> {
     }
 
     let app = Router::new()
-        .route("/q", post(envelope::gateway))
-        .route("/u", post(envelope::upload))
+        // 봉투 게이트웨이는 작은 본문만 허용(DoS 표면 축소)
+        .route(
+            "/q",
+            post(envelope::gateway).layer(DefaultBodyLimit::max(512 * 1024)),
+        )
+        // 업로드만 큰 본문 허용(PDF)
+        .route(
+            "/u",
+            post(envelope::upload).layer(DefaultBodyLimit::max(64 * 1024 * 1024)),
+        )
         .route("/healthz", get(|| async { "ok" }))
-        .layer(DefaultBodyLimit::max(64 * 1024 * 1024))
+        // CORS permissive + 0.0.0.0 바인드는 개발(Expo Go 실기기 LAN 접속) 편의용.
+        // 운영 전환 시 허용 오리진 화이트리스트 + 127.0.0.1 바인드로 제한할 것.
         .layer(CorsLayer::permissive())
         .layer(TraceLayer::new_for_http())
         .with_state(state);

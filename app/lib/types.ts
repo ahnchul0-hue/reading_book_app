@@ -41,14 +41,15 @@ export type BookText = {
   prefs: ReadingPrefs;
 };
 
-// 봉투 에러 코드
+// 봉투 에러 코드 (E_NETWORK 는 클라이언트 전용: fetch 실패 시 발생)
 export type ApiErrorCode =
   | 'E_BAD_REQUEST'
   | 'E_UNAUTHORIZED'
   | 'E_NOT_FOUND'
   | 'E_CONFLICT'
   | 'E_NO_TEXT_LAYER'
-  | 'E_INTERNAL';
+  | 'E_INTERNAL'
+  | 'E_NETWORK';
 
 export class ApiError extends Error {
   code: ApiErrorCode | string;

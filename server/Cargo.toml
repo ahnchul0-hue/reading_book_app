@@ -30,7 +30,6 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 chacha20poly1305 = "0.10"
 base64 = "0.22"
 rmp-serde = "1"
-rand = "0.8"
 hex = "0.4"
 pdf-extract = "0.7"
 lopdf = "0.34"

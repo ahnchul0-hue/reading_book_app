@@ -7,7 +7,10 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { useAuth } from '@/store/auth';
 
-const queryClient = new QueryClient();
+// 모바일/Expo Go: 백엔드 미연결(E_NETWORK) 시 과도한 재시도 방지
+const queryClient = new QueryClient({
+  defaultOptions: { queries: { retry: 1, staleTime: 30_000 } },
+});
 
 export default function RootLayout() {
   const hydrate = useAuth((s) => s.hydrate);
