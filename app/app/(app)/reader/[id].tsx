@@ -48,8 +48,7 @@ export default function ReaderScreen() {
   const resumeIdxRef = useRef<number | null>(null);
 
   // 데이터 로드 시 범위/제외/속도 초기화(+prefs 복원).
-  // async(react-query) 데이터로 편집가능 상태를 1회 초기화하는 정당한 패턴이라 규칙 비활성화.
-  /* eslint-disable react-hooks/set-state-in-effect */
+  // async(react-query) 데이터로 편집가능 상태를 1회만 초기화하는 정당한 패턴(initializedRef 가드).
   useEffect(() => {
     if (!data || initializedRef.current) return;
     const ls = data.lines;
@@ -83,7 +82,6 @@ export default function ReaderScreen() {
     setExcluded(initialExcluded);
     initializedRef.current = true;
   }, [data]);
-  /* eslint-enable react-hooks/set-state-in-effect */
 
   // 측정된 줄 위치 → tops/bottoms (hole 없는 완전 측정일 때만)
   const { tops, bottoms } = useMemo(() => {

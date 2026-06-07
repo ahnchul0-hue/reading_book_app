@@ -34,7 +34,7 @@ just fe-start      # Expo 시작 (시뮬레이터/로컬용, 127.0.0.1:8100)
 
 앱은 순수 Expo 모듈만 쓰므로 **빌드 없이 Expo Go에서 바로** 구동된다. 백엔드는 Mac에서 돌리고 iPhone이 같은 Wi-Fi의 LAN으로 접속한다.
 
-1. **iPhone에 Expo Go 설치** — App Store에서 "Expo Go". (앱 SDK 56과 Expo Go 버전이 맞아야 함. 불일치 시 Expo Go가 안내함)
+1. **iPhone에 Expo Go 설치** — App Store에서 "Expo Go"(최신 버전). 앱은 **Expo SDK 54**(Expo Go iOS 2.25.x가 지원하는 최신)에 맞춰져 있다. "incompatible/newer Expo Go" 에러가 나면 Expo Go를 업데이트할 것.
 2. **iPhone과 Mac을 같은 Wi-Fi에 연결.**
 3. **백엔드 실행**(터미널 1):
    ```bash
