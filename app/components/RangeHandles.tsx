@@ -2,10 +2,8 @@
 // 시작 노브는 각 줄의 top, 끝 노브는 각 줄의 bottom 에 스냅한다(변수 높이 줄에서도 정확).
 // Expo Go 안정성을 위해 코어 PanResponder 사용(reanimated worklet 의존 없음).
 //
-// react-hooks/refs 비활성화 사유: PanResponder 는 제스처 중 안정적으로 유지돼야 하므로
-// 1회만 생성(지연 init ref)하고, 콜백 내부에서 최신 props 를 ref(latest)로 읽는다.
-// 이는 명령형 핸들러의 표준 패턴이며 react-compiler 규칙과만 충돌한다(실제 버그 아님).
-/* eslint-disable react-hooks/refs */
+// PanResponder 는 제스처 중 안정적으로 유지돼야 하므로 1회만 생성(지연 init ref)하고,
+// 콜백 내부에서 최신 props 를 ref(latest)로 읽는다. 명령형 핸들러의 표준 패턴.
 import { useEffect, useRef } from 'react';
 import { PanResponder, PanResponderInstance, StyleSheet, View } from 'react-native';
 
